@@ -1,0 +1,4 @@
+cap_minutes,standbys,class_cpu_025_slots,class_cpu_05_slots,class_cpu_1_slots,pooled_shortage_hours,dedicated_shortage_hours
+15,7,1,5,1,105.99093,137.470757
+60,12,1,9,2,277.946173,336.978771
+240,28,1,24,3,373.612566,414.071123

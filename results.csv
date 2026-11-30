@@ -1,0 +1,7 @@
+split,cap_minutes,days,removals,mean_busy,wall_p99,wall_p999,arrival_p99,peak
+calibration,15,14,3823,2.265893,7,15,16,26
+holdout,15,15,5134,2.522697,14,59,69,96
+calibration,60,14,3823,5.217744,12,19,19,30
+holdout,60,15,5134,6.169424,28,157,120,167
+calibration,240,14,3823,13.983273,28,31,30,46
+holdout,240,15,5134,15.200539,52,177,140,180
