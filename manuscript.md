@@ -91,7 +91,7 @@ Both replays assume a spare can serve any role immediately and treat a replenish
 
 The archive contains the two source traces, their checksums, all generated tables, figure code and tests. Run `python run.py` for the original calibration and phase controls, `python sampling.py` for the clock comparisons and sensitivity analyses, and `python -m unittest -v` for the checks. An independent Python event sweep over the compressed Borg source verifies the 28, 119 and 120 percentiles.
 
-Vedant Thaker designed the study, analyzed its results and supplied the project brief and writing references. OpenAI Codex implemented and ran the event sweeps, controls and sensitivity analyses, checked the source claims and drafted the manuscript. A locally run Qwen2.5 model suggested wording for an earlier version.
+Vedant Thaker is the sole author. He designed the study, analyzed the results and supplied the research brief and writing references. He used OpenAI Codex to implement and run the event sweeps, controls and sensitivity analyses, check sources and draft the paper. A local Qwen2.5 model suggested edits to an earlier draft.
 
 ## References
 
