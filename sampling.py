@@ -141,13 +141,38 @@ def serialized_gpu_post_p99(starts, ends, left, right, cap_minutes):
     return run.quantile(np.bincount(levels), 990)
 
 
-def gpu_comparison():
+def read_gpu_trace():
     path = run.ROOT / "stepfun" / "fault_trace.json"
     if hashlib.sha256(path.read_bytes()).hexdigest() != GPU_HASH:
         raise ValueError("Unexpected StepFun trace SHA-256.")
     records = json.loads(path.read_text(encoding="utf-8"), parse_float=Decimal)
     start_day = int(min(r["event_time"] for r in records).to_integral_value(rounding="ROUND_CEILING"))
     end_day = int(max(r["event_time"] for r in records).to_integral_value(rounding="ROUND_FLOOR"))
+    return records, start_day, end_day
+
+
+def gpu_batch_influence():
+    """Omit one timestamp's readings at a time, keeping its faults in the load history."""
+    records, start_day, end_day = read_gpu_trace()
+    starts, ends = unavailable_episodes(records).T
+    ends = np.minimum(ends, starts + 60 * run.MINUTE)
+    observed = starts[(starts >= start_day * run.DAY) & (starts < end_day * run.DAY)]
+    stamps, counts = np.unique(observed, return_counts=True)
+    loads = [np.count_nonzero((starts <= t) & (ends > t)) for t in stamps]
+    hist = np.zeros(max(loads) + 1, dtype=np.int64)
+    np.add.at(hist, loads, counts)
+    rows = []
+    for stamp, batch, load in zip(stamps, counts, loads):
+        remaining = hist.copy()
+        remaining[load] -= batch
+        rows.append(dict(omitted_day=f"{stamp / run.DAY:.4f}", omitted_starts=int(batch),
+                         post_load=int(load), remaining_starts=int(remaining.sum()),
+                         remaining_post_p99=run.quantile(remaining, 990)))
+    return rows
+
+
+def gpu_comparison():
+    records, start_day, end_day = read_gpu_trace()
     rows = []
     for label, selected in (("all_fault_classes", records),
                             ("GPU_class_only", [r for r in records if r["fault_type"]["Class"] == "GPU"])):
@@ -167,5 +192,6 @@ if __name__ == "__main__":
     borg_clock_diagnostic(data)
     gpu_rows = gpu_comparison()
     run.write("gpu_sampling.csv", gpu_rows)
+    run.write("gpu_timestamp_influence.csv", gpu_batch_influence())
     print(f"Wrote {len(exact)} Borg and {len(gpu_rows)} GPU-trace clock comparisons "
           f"and {len(replicates)} thinned Borg replays.")

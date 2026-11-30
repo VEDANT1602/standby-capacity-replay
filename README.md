@@ -1,10 +1,10 @@
-# Event-time and wall-time percentiles in the 2011 Google Borg trace
+# Modeled standby demand just before machine removals in Google's 2011 Borg trace
 
 **Vedant Thaker · Preprint, not peer reviewed · 30 November 2026**
 
-A replacement pool can cover 99% of elapsed time while more than 1% of departures arrive during shortages. In the last 15 days of Google's 2011 Borg trace, the 99th percentile was 28 occupied reserves over elapsed time, 119 immediately before a removal, and 120 immediately after it. These numbers assume that each removal draws one substitute until the machine returns or one hour elapses.
+In the last 15 days of the Borg trace, the 99th percentile was 119 occupied spares immediately **before** a machine left. Over elapsed time it was 28. Adding the departing machine raised the arrival-time percentile by one, to 120. This replay assigns one spare per removal until the machine returns or one hour elapses. Google did not record actual spare requests.
 
-[Read the manuscript](manuscript.pdf) · [Markdown edition](manuscript.md) · [Figure](figure.png) · [Exact Borg results](sampling_rules.csv) · [GPU-server cross-check](gpu_sampling.csv)
+[Read the manuscript](manuscript.pdf) · [Markdown edition](manuscript.md) · [Figure](figure.png) · [Borg results](sampling_rules.csv) · [GPU-server tie conventions](gpu_sampling.csv) · [All 524 timestamp omissions](gpu_timestamp_influence.csv)
 
 ![Borg holdout exceedance by sampling clock and sensitivity to request selection](figure.png)
 
@@ -22,7 +22,9 @@ A replacement pool can cover 99% of elapsed time while more than 1% of departure
 
 The Borg holdout contains 5,134 removals at distinct timestamps. At the one-hour cap, 28 reserves cover 99.001% of elapsed time but 8.92% of removals still see demand above 28. Across 199 independent selections where each removal has a 25% chance of requesting a substitute, median wall-time and post-request p99 fall to 8 and 30. The gap survives each single-day deletion, although its magnitude changes. [Exceedance curve](sampling_curve.csv) · [All thinning draws](request_sensitivity.csv) · [Leave-one-day-out results](leave_day_out.csv)
 
-StepFun documents 400 sampled GPU servers with faults recorded on 231. Over 344 complete days there are 565 positive-duration all-class episode starts at 524 timestamps. At one hour the p99 of 9 depends on a single eight-start batch at day 145.9442. Each server in the batch receives its final load, so the sixth-highest observation (rank 560 of 565) belongs to this timestamp. The released times have 8.64-second precision. Giving each timestamp one vote, or counting the starts one at a time after releases, gives a p99 of 6. The exceedance fraction measures offered demand at arrival. It cannot tell which handoffs a real pool would deny. Each server can occupy at most one reserve at a time across overlapping faults. The released timestamps describe faults and repairs. Neither input contains actual standby acquisition or release transactions.
+StepFun documents 400 sampled GPU servers with faults recorded on 231. Across 344 complete days the replay has 565 episode starts at 524 timestamps. Under the one-hour cap, the elapsed-time p99 is 1. The request-weighted p99 of 9 depends on eight starts at day 145.9442. All eight receive the same batch-end reading, which takes up the eight highest ranks in the sample. Omitting that timestamp's readings gives 7 among 557 remaining starts. Omitting any other timestamp leaves 9. These checks retain all faults in the load history.
+
+Giving each distinct timestamp one vote, or counting starts one at a time after releases, gives a p99 of 6 with all the data. The timestamps have 8.64-second resolution. The GPU comparison shows only the direction of the one-hour gap. The counts describe demand on the modeled pool. The log records neither standby purchases nor individual handoffs.
 
 ## Reproduce
 
@@ -35,7 +37,7 @@ python sampling.py
 python -m unittest -v
 ```
 
-`run.py` writes six tables for descriptive statistics, history-based sizing and phase-shift controls. `sampling.py` writes five tables for exact clock comparisons, the exceedance curve, single-day deletions, Bernoulli selection of removals and the GPU-server replication. The thinning uses NumPy's default PCG64 generator with seed 312027. Within each of the 199 replicates, the same full-trace uniform variates select nested subsets at all four request probabilities and all four horizons. An independent Python reconstruction of the raw Borg records verifies all three headline clock percentiles, peak occupancy and uncovered node-hours.
+`run.py` writes six tables for descriptive statistics, history-based sizing and phase-shift controls. `sampling.py` writes six tables covering the Borg clock comparisons, exceedance curve, daily omissions and random selection of removals, plus the StepFun clock comparisons and timestamp omissions. The random selections use NumPy's default PCG64 generator with seed 312027. Within each of the 199 repetitions, the same full-trace uniform draws select nested subsets at all four request probabilities and all four horizons. The tests reconstruct the three Borg percentiles, peak occupancy and uncovered node-hours from the original records. An independent loop over the raw StepFun events verifies the percentile for each timestamp omission.
 
 To redraw the figure:
 
@@ -62,6 +64,6 @@ python make_figure.py
 
 ## Submission target
 
-ACM SIGMETRICS 2027, Measurement & Applied Modeling. The winter round lists abstract registration on January 4, 2027 and paper submission on January 11, 2027, both at 23:59 Anywhere on Earth. The public working paper carries its author's name. The track uses double-anonymous review. [Official call and submission rules](https://www.sigmetrics.org/sigmetrics2027/pages/cfp.html)
+ACM SIGMETRICS 2027, Measurement & Applied Modeling. The winter round lists abstract registration on January 4, 2027 and paper submission on January 11, 2027, both at 23:59 Anywhere on Earth. This public preprint carries its author's name. The track uses double-anonymous review. [Official call and submission rules](https://www.sigmetrics.org/sigmetrics2027/pages/cfp.html)
 
 [Download the latest preprint](https://github.com/VEDANT1602/standby-capacity-replay/releases/latest)

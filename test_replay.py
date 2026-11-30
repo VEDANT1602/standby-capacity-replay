@@ -162,6 +162,20 @@ class StandbyTests(unittest.TestCase):
                  for r in archived("gpu_sampling.csv")}
         self.assertEqual((saved["all_fault_classes", "60"], saved["GPU_class_only", "60"]), (6, 2))
 
+        # Check every leave-one-timestamp-out row against independently reconstructed
+        # post-batch loads. Removing a reading leaves the underlying history intact.
+        influence = archived("gpu_timestamp_influence.csv")
+        self.assertEqual(len(influence), len(starts))
+        self.assertEqual({Decimal(row["omitted_day"])*240000 for row in influence}, set(starts))
+        for row in influence:
+            omitted = int(Decimal(row["omitted_day"])*240000)
+            remaining = sorted(level for t, level in by_stamp.items()
+                               if t != omitted for _ in range(starts[t]))
+            rank = (99*len(remaining) + 99)//100
+            self.assertEqual((int(row["omitted_starts"]), int(row["remaining_starts"]),
+                              int(row["post_load"]), int(row["remaining_post_p99"])),
+                             (starts[omitted], len(remaining), by_stamp[omitted], remaining[rank-1]))
+
     def test_thinned_masks_are_shared_across_caps_and_nested(self):
         by_replicate = defaultdict(lambda: defaultdict(set))
         rows = archived("request_sensitivity.csv")
