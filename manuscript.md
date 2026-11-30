@@ -118,7 +118,7 @@ Both replays assume a spare can serve any role immediately and treat a replenish
 
 The archive contains both source traces, their checksums, generated tables, figure code and tests. Run `python run.py` for calibration and phase controls, `python sampling.py` for the clock comparisons, thinning runs and GPU timestamp omissions, and `python bursts.py` for the Borg departure gaps and burst analysis. Run `python -m unittest -v` to check the results. A separate reconstruction from the compressed Borg source checks all 5,134 pre- and post-departure readings and every row of Table 2. The GPU check reads the original fault records and recomputes the percentile after each omission.
 
-I am the sole author. I designed the study and interpreted the results. I used OpenAI Codex to help develop the methods, write and run the analysis code, and draft the manuscript. A local Qwen2.5 model suggested line edits to an earlier draft.
+I am the sole author. I designed the study, directed the development of the methods, and interpreted the results. I led the drafting and revision of the manuscript and take responsibility for its final content. OpenAI Codex wrote and ran the analysis code under my instructions and ongoing supervision. I also used Codex to work out details of the methods and produce draft text. A local Qwen2.5 model suggested line edits to an earlier draft.
 
 ## References
 
