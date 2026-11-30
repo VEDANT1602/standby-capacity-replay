@@ -4,7 +4,7 @@
 
 If each machine draws on a standby pool for exactly the same length of time, can a different alignment of those intervals change the number of spares a planner needs? This project contrasts a recorded chronology with two machine-wise circular phase controls. It also evaluates historical sizing rules on a later time interval.
 
-[Read the paper (PDF)](manuscript.pdf) · [Manuscript text](manuscript.md) · [View the figure](figure.png) · [Inspect the recorded-versus-shifted results](phase_controls.csv)
+[Read the paper (PDF)](manuscript.pdf) · [Download for Tsinghua University](https://github.com/VEDANT1602/standby-capacity-replay/releases/download/working-paper-v1.1/Tsinghua_University_ChonLam_Lao_Standby_Capacity_Vedant_Thaker.pdf) · [Manuscript text](manuscript.md) · [View the figure](figure.png) · [Inspect the recorded-versus-shifted results](phase_controls.csv)
 
 ## Main findings
 
