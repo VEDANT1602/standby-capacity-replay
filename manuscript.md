@@ -1,11 +1,11 @@
-# Modeled standby demand just before machine removals in Google's 2011 Borg trace
+# Modeled standby demand at individual departures and burst starts in Google's 2011 Borg trace
 
 **Vedant Thaker**  
 Preprint, not peer reviewed · 30 November 2026
 
 ## Abstract
 
-Just before machines left Google's Borg cell, the modeled reserve pool was often already busy. I assigned each removal one spare until the machine returned or an hour elapsed. Over the final 15 days, 28 spares covered 99% of elapsed time. Among 5,134 departures, the 99th percentile was 119 spares already occupied just before departure and 120 just after. A separate GPU-server log offers only directional evidence. Its one-hour percentile was 1 by elapsed time and 9 when each fault episode counted once at the end of its arrival batch. Eight starts at one timestamp set that 9. Counting each timestamp once gave 6.
+The 99th percentile of modeled standby demand in Google's Borg trace was 119 just before individual departures. It fell to 20 just before bursts when consecutive departures up to a minute apart counted as one burst. Both figures describe the same 5,134 removals over 15 days, with one spare held per removal until return or one hour. The elapsed-time percentile was 28. A ten-second gap still gave 104 at burst starts, so the reversal depends on the grouping timescale. In a separate GPU-server fault log, eight starts at one timestamp set the request-weighted percentile of 9. Omitting those eight readings left 7 against 1 by elapsed time. Counting each timestamp once, or processing its starts one at a time after releases, gave 6.
 
 ## Which 99% does a standby pool cover?
 
@@ -13,7 +13,7 @@ Suppose ten machines leave a cluster within a minute. A log of spare requests ha
 
 Google records when a machine leaves its Borg cell and when it returns [1]. Sebastio, Trivedi and Alonso used those records to model how many machines would be available at a given instant [2]. I use the same records to count how many earlier departures could still be drawing on the reserve when the next machine leaves. A short handoff can still tie up a spare for a long time. TrainMover, for instance, measured about 20 seconds of downtime across the interruptions it tested at the 1,024-GPU scale [3]. That measurement alone cannot tell a planner when the replacement goes back into the pool.
 
-The useful reading in Borg comes just before the departure. At that instant the next machine has yet to claim its own spare. A high load then means that earlier departures already overlap. A second log, from StepFun's GPU servers [4, 5], raises a different measurement problem. Several faults can share one recorded timestamp. The order in which a replay counts those starts can move a percentile.
+Just before a departure, the next machine has yet to claim its own spare. A high reading can still occur if many machines have left in the preceding minute. How busy was the pool before the first one left? Borg records removals at distinct timestamps, so I vary the gap that joins them into bursts. A second log, from StepFun's GPU servers [4, 5], records several faults at exactly the same time. For that log I vary the treatment of ties.
 
 ## From a machine departure to a spare request
 
@@ -29,9 +29,9 @@ A reading above capacity means the pool could not meet all outstanding demand. T
 
 The distinction has a familiar counterpart in queueing theory. When arrivals follow a Poisson process and the observed state cannot anticipate future arrivals, arriving requests see the time-average distribution [6]. This trace analysis imposes no Poisson model. The pre-event measurement also makes it possible to distinguish arriving during a busy period from the mechanical increase caused by recording the arrival itself.
 
-## The pool was already busy
+## Counting each departure
 
-At the one-hour cap the pool averaged 6.17 occupied spares. A pool of 28 covered 99.001% of elapsed time, including the long quiet stretches. It was already too small to cover all modeled demand just after 458 of 5,134 departures (8.92%). Just before departures the p99 was 119. Including the departing machine raised that figure by one, to 120. Every holdout departure has its own timestamp, so none of these readings represents a tied batch.
+At the one-hour cap the pool averaged 6.17 occupied spares. A pool of 28 covered 99.001% of elapsed time. Just after 458 of 5,134 departures (8.92%), demand exceeded 28. The p99 immediately before a departure was 119. Every holdout removal had its own timestamp and none coincided with a modeled release. Each post-departure count was therefore exactly one higher than its pre-departure count, and the p99 rose to 120.
 
 | Reservation ends at | Wall-time p99 | Before removal p99 | After removal p99 |
 |---|---:|---:|---:|
@@ -42,13 +42,36 @@ At the one-hour cap the pool averaged 6.17 occupied spares. A pool of 28 covered
 
 Table 1. All 5,134 removals in the Borg holdout request a reserve. The final row allows reservations from earlier in the trace to remain active until their machines return or observation ends.
 
+## Counting the first departure in each burst
+
+The 5,133 gaps between successive holdout departures ranged from 6 microseconds to 35.74 minutes. The median was 113.89 seconds. There were 90 gaps of at most a millisecond, 814 of at most ten seconds and 2,049 of at most a minute. These counts describe the timing of log entries. The trace does not say which departures had a common cause.
+
+To count each burst once, start a new burst whenever the gap from the preceding removal exceeds a chosen limit. The rule chains adjacent removals, so the whole burst can last longer than that limit. I group the full 29-day trace first, then take one reading just before each burst whose first removal falls in the holdout. All reservations remain in the load history. The first holdout removal came 498.09 seconds after the preceding one, so no burst crosses the split at any of the limits in Table 2.
+
+| Gap limit | Burst starts | Pre-load p99 at first departure | Earlier-burst p99 at all departures |
+|---|---:|---:|---:|
+| 1 microsecond | 5,134 | 119 | 119 |
+| 1 millisecond | 5,044 | 120 | 119 |
+| 1 second | 4,889 | 122 | 119 |
+| 10 seconds | 4,320 | 104 | 119 |
+| 1 minute | 3,085 | 20 | 35 |
+| 5 minutes | 1,509 | 13 | 12 |
+
+Table 2. One-hour reservations throughout. The third column gives each burst one reading before its first departure. The last column retains every departure but counts only occupied spares left by earlier bursts. The elapsed-time p99 is 28 throughout.
+
+At a ten-second gap the pre-load p99 at burst starts was still 104. At a minute it fell below the wall-time value, to 20. A departure in the middle of a burst can still inherit some load from earlier bursts. When all 5,134 departures get a reading, the p99 of that inherited load is 35 under the one-minute rule. Reading only at burst starts gives large bursts less weight.
+
+The 52 individual departures with pre-load at least 119 provide a direct count. Summing their pre-loads gives 7,424 occupied-spare observations. A spare that remains occupied at two departures contributes twice. Under the one-minute rule, 4,409 of those 7,424 observations (59.4%) came from earlier departures in the same burst. Under the five-minute rule the count was 7,200 (97.0%). By either definition, much of the high load at individual departures accumulated after their burst had begun.
+
+## Variation across dates
+
 The gap changes substantially with the dates. During calibration, the same one-hour rule gave 12 by wall time, 18 immediately before removal and 19 immediately afterward. A pool sized to the calibration wall-time p99 spent 15.09 of 360 holdout hours over capacity (4.19%). It was over capacity at 1,135 of 5,134 post-removal observations (22.11%). The accumulated shortfall was 277.95 node-hours, of which 158.91 fell on holdout day 12. One uncovered node-hour means one missing spare for an hour or an equivalent combination of duration and deficit.
 
 Dropping each holdout day in turn kept the one-hour post-event p99 above the corresponding wall-time p99 in all 15 comparisons. Removing day 11 gave the lowest post-event value, 73 against 26 by wall time. Removing day 12 gave the lowest wall-time value, 17 against 100 after removals. These deletions omit the measurements on that day while preserving the original history on either side. They show how much individual dates influence the result.
 
-![Borg holdout exceedance curves by elapsed time and by removal, alongside sensitivity to the probability of requesting a spare](figure.png)
+![Borg holdout exceedance curves and the pre-departure 99th percentile under six definitions of a burst](figure.png)
 
-Figure 1. Left, the share of elapsed time and removals above each capacity at the 60-minute cap. The dots mark the first capacities at which the respective shares fall to 1% or lower. Right, the median p99 when only a fraction of removals request a spare. Bands span the 2.5th to 97.5th percentiles across the random selections. At 100% the recorded timeline gives a single value.
+Figure 1. Left, the share of elapsed time and removals above each capacity at the 60-minute cap. Markers show the first capacities with exceedance at or below 1%. Right, reading the pre-load once per burst. Each square corresponds to a different maximum gap between consecutive departures. The dashed line is the elapsed-time p99.
 
 ## If only some departures draw a spare
 
@@ -62,7 +85,7 @@ A machine removed for scheduled work may have no role to transfer. To test the a
 | 75% | 21 (20–23) | 90 (80–100) |
 | 100% | 28 | 120 |
 
-Table 2. One-hour cap. Entries are medians across 199 selections. Parentheses give the central 95% of the selection results using nearest observed order statistics. They describe variability under independent selection on this trace.
+Table 3. One-hour cap. Entries are medians across 199 selections. Parentheses give the central 95% of the selection results using nearest observed order statistics. They describe variability under independent selection on this trace.
 
 A separate control leaves individual machines' occupied time intact and changes which machines are busy together. Each machine's intervals are clipped to the holdout window and shifted together around a circle of that duration. Independent uniform whole-day shifts preserve the time of day. Independent uniform microsecond shifts can move intervals to any time of day. Across 199 repetitions per control, mean demand remains 6.17. The median wall-time p99 falls from the observed 28 to 17 under whole-day shifts and to 12 under unrestricted shifts. Shared dates contribute to the tail, although the records cannot distinguish a maintenance schedule, a shared incident and a logging practice.
 
@@ -77,7 +100,7 @@ The public InfiniteHBD-Trace release from StepFun documents a sample of 400 GPU 
 | Until repair, all fault classes | 31 | 32 | 33 | 33 |
 | Until repair, GPU-class faults only | 6 | 6 | 7 | 7 |
 
-Table 3. A unit now denotes a server with an active modeled reserve request. The GPU-only rows use the recorded fault class and reconstruct episodes after filtering. Every positive-duration episode requests one unit.
+Table 4. A unit now denotes a server with an active modeled reserve request. The GPU-only rows use the recorded fault class and reconstruct episodes after filtering. Every positive-duration episode requests one unit.
 
 The 565 all-class episode starts occur at 524 timestamps. On day 145.9442, eight servers begin episodes at the same recorded instant. With one spare already occupied, the one-hour load jumps to 9. The log has 8.64-second resolution. Giving each of the eight starts the final load fills the eight highest places in the ranked sample. The sixth-highest sets the p99 (rank 560 of 565).
 
@@ -87,13 +110,13 @@ Among the 156 starts labeled GPU faults, the second-highest observation sets the
 
 ## What a capacity report can say
 
-An operator with a request log can report how busy the pool was just before requests arrived. A planner with a capacity target can also report the hours above that target and the missing node-hours. In Borg a 99% time-coverage figure alone conceals how often a new request arrived during a busy spell. In StepFun a request-weighted percentile alone conceals how much it owes to one batch. For a log with tied arrivals, report the timestamp resolution, the rule for ties and the effect of omitting the largest batch.
+Borg supports two different operational readings. A machine arriving late in a burst can find many spares occupied, even when the pool had been comparatively quiet before the first departure. A per-machine handoff target calls for counting each removal. Anyone reporting one reading per incident needs incident labels or an explicit rule for grouping removals. Here changing the maximum within-burst gap from ten seconds to one minute reversed the comparison with elapsed time. In StepFun, recording eight starts at one time raised the request-weighted p99, though omitting them left a gap. A capacity report can give both the per-request readings and the result of grouping the arrivals.
 
 Both replays assume a spare can serve any role immediately and treat a replenishment deadline as exact. In Borg, reason for removal and demand for handoff are unknown. If maintenance is deliberately scheduled when few jobs need substitutes, independent thinning will misrepresent that relationship. In the GPU sample, a fault record identifies an unavailable server, but it contains no standby transactions or job-level delays. Measuring training downtime would require linking affected jobs to spare acquisition, role transfer and recovery. The traces here support a narrower claim about the clocks used to summarize overlapping requests.
 
 ## Data, code and contributions
 
-The archive contains both source traces, their checksums, generated tables, figure code and tests. Run `python run.py` for calibration and phase controls and `python sampling.py` for the clock comparisons, thinning runs and all 524 timestamp omissions. Run `python -m unittest -v` to check the results. A separate event sweep reads the compressed Borg source to verify 28, 119 and 120. The GPU check reads the original fault records and recomputes the percentile after each omission.
+The archive contains both source traces, their checksums, generated tables, figure code and tests. Run `python run.py` for calibration and phase controls, `python sampling.py` for the clock comparisons, thinning runs and GPU timestamp omissions, and `python bursts.py` for the Borg departure gaps and burst analysis. Run `python -m unittest -v` to check the results. A separate reconstruction from the compressed Borg source checks all 5,134 pre- and post-departure readings and every row of Table 2. The GPU check reads the original fault records and recomputes the percentile after each omission.
 
 I am the sole author. I designed the study and interpreted the results. I used OpenAI Codex to help develop the methods, write and run the analysis code, and draft the manuscript. A local Qwen2.5 model suggested line edits to an earlier draft.
 

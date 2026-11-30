@@ -1,4 +1,4 @@
-"""Draw the 2011 Borg holdout's sampling distributions and thinning sensitivity."""
+"""Draw Borg coverage curves and the occupancy seen immediately before a burst begins."""
 import csv
 from pathlib import Path
 
@@ -16,10 +16,10 @@ def read(name):
 
 def main():
     curve = read("sampling_curve.csv")
-    sensitivity = [r for r in read("request_sensitivity.csv") if r["cap_minutes"] == "60"]
+    groups = [r for r in read("burst_sensitivity.csv") if int(r["max_adjacent_gap_us"]) > 0]
     exact = next(r for r in read("sampling_rules.csv")
                  if r["split"] == "holdout" and r["cap_minutes"] == "60")
-    fig, (tail, fraction) = plt.subplots(1, 2, figsize=(8.2, 3.45), layout="constrained")
+    fig, (tail, burst) = plt.subplots(1, 2, figsize=(8.2, 3.45), layout="constrained")
     capacities = np.array([int(r["capacity"]) for r in curve])
     clocks = [("wall_p99", "fraction_time_above", "Elapsed time", "#14665d", "o"),
               ("post_event_p99", "fraction_events_above", "After each removal", "#a14929", "s")]
@@ -29,23 +29,27 @@ def main():
         tail.step(capacities[keep], share[keep], where="post", color=color, label=label)
         cut = int(exact[field])
         tail.plot(cut, share[cut], marker, color=color, markersize=5)
-        probs = sorted({float(r["request_probability"]) for r in sensitivity})
-        bands = []
-        for prob in probs:
-            values = [int(r[field]) for r in sensitivity if float(r["request_probability"]) == prob]
-            bands.append(np.quantile(values, [.025, .5, .975], method="nearest"))
-        bands = np.vstack([bands, [cut, cut, cut]])
-        x = 100 * np.array(probs + [1.0])
-        fraction.fill_between(x, bands[:, 0], bands[:, 2], color=color, alpha=.15)
-        fraction.plot(x, bands[:, 1], marker=marker, color=color, markersize=4)
     tail.axhline(1, color="#536471", linestyle=":", linewidth=1)
     tail.set(yscale="log", xlabel="Reserve capacity (machines)", ylabel="Share above capacity (%)",
              title="A   One record per removal or per unit time", xlim=(0,168), ylim=(.05,105))
     tail.set_yticks([.1,1,10,100], labels=["0.1","1","10","100"])
     tail.legend(frameon=False, fontsize=8)
-    fraction.set(xlabel="Probability a removal requests a spare (%)", ylabel="99th percentile (machines)",
-                 title="B   Selective reserve requests", xticks=[10,25,50,75,100], ylim=(0,132))
-    for axis in (tail, fraction):
+    gap_labels = {1:"1 µs", 1000:"1 ms", 1000000:"1 s", 10000000:"10 s",
+                  60000000:"1 min", 300000000:"5 min"}
+    levels = [int(r["pre_p99_at_heads"]) for r in groups]
+    xs = np.arange(len(groups))
+    burst.scatter(xs, levels, marker="s", color="#a14929", label="Just before burst starts", zorder=4)
+    wall_p99 = int(exact["wall_p99"])
+    burst.axhline(wall_p99, color="#14665d", ls="--", label=f"Elapsed time ({wall_p99})", lw=1.5)
+    for x, y in zip(xs, levels):
+        offset = -12 if 0 < wall_p99 - y <= 10 else 7
+        burst.annotate(str(y), (x, y), xytext=(0, offset), textcoords="offset points",
+                       ha="center", fontsize=8, color="#72341d")
+    burst.set_xticks(xs, [gap_labels[int(r["max_adjacent_gap_us"])] for r in groups])
+    burst.set(xlabel="Maximum gap between consecutive departures", ylabel="99th percentile (machines)",
+              title="B   One reading per burst", ylim=(0,145), xlim=(-.45,5.45))
+    burst.legend(loc="center left", frameon=False, fontsize=8)
+    for axis in (tail, burst):
         axis.spines[["right","top"]].set_visible(False)
         axis.grid(axis="y", color="#d6dbdd", linewidth=.55)
         axis.set_axisbelow(True)

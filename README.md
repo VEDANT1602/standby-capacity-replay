@@ -1,12 +1,12 @@
-# Modeled standby demand just before machine removals in Google's 2011 Borg trace
+# Modeled standby demand at individual departures and burst starts in Google's 2011 Borg trace
 
 **Vedant Thaker · Preprint, not peer reviewed · 30 November 2026**
 
-In the last 15 days of the Borg trace, the 99th percentile was 119 occupied spares immediately **before** a machine left. Over elapsed time it was 28. Adding the departing machine raised the arrival-time percentile by one, to 120. This replay assigns one spare per removal until the machine returns or one hour elapses. Google did not record actual spare requests.
+In the last 15 days of the Borg trace, the 99th percentile was 119 occupied spares just before individual departures and 28 over elapsed time. Taking only the first reading in each burst gave 104 if consecutive departures up to ten seconds apart belonged to the same burst, but only 20 at a one-minute gap. The load history is identical in each comparison. This replay assigns one spare per removal until the machine returns or one hour elapses.
 
-[Read the manuscript](manuscript.pdf) · [Markdown edition](manuscript.md) · [Figure](figure.png) · [Borg results](sampling_rules.csv) · [GPU-server tie conventions](gpu_sampling.csv) · [All 524 timestamp omissions](gpu_timestamp_influence.csv)
+[Read the manuscript](manuscript.pdf) · [Markdown edition](manuscript.md) · [Departure gaps and occupancy](removal_gaps.csv) · [Every burst threshold](burst_sensitivity.csv) · [Figure](figure.png) · [Borg results](sampling_rules.csv) · [GPU-server tie conventions](gpu_sampling.csv) · [All 524 timestamp omissions](gpu_timestamp_influence.csv)
 
-![Borg holdout exceedance by sampling clock and sensitivity to request selection](figure.png)
+![Borg coverage by sampling clock and the pre-load percentile at six burst gap limits](figure.png)
 
 ## What changes the result
 
@@ -22,6 +22,19 @@ In the last 15 days of the Borg trace, the 99th percentile was 119 occupied spar
 
 The Borg holdout contains 5,134 removals at distinct timestamps. At the one-hour cap, 28 reserves cover 99.001% of elapsed time but 8.92% of removals still see demand above 28. Across 199 independent selections where each removal has a 25% chance of requesting a substitute, median wall-time and post-request p99 fall to 8 and 30. The gap survives each single-day deletion, although its magnitude changes. [Exceedance curve](sampling_curve.csv) · [All thinning draws](request_sensitivity.csv) · [Leave-one-day-out results](leave_day_out.csv)
 
+The 5,133 within-holdout gaps range from 6 microseconds to 35.74 minutes. The median is 113.89 seconds. The burst analysis groups the full trace by adjacent gaps, then samples immediately before each first departure whose timestamp falls in the holdout. The gap across the split was 498.09 seconds. Every threshold tested leaves the first holdout removal at the head of a new burst.
+
+| Largest gap joining two removals | Number of burst starts | Pre-departure p99 at burst starts |
+|---|---:|---:|
+| 1 microsecond | 5,134 | 119 |
+| 1 millisecond | 5,044 | 120 |
+| 1 second | 4,889 | 122 |
+| 10 seconds | 4,320 | 104 |
+| 1 minute | 3,085 | 20 |
+| 5 minutes | 1,509 | 13 |
+
+At the one-minute limit, 52 individual departures saw at least 119 occupied spares immediately before they left. Of the 7,424 occupied-spare observations summed across those departures, 4,409 (59.4%) originated in the same burst as the observed departure. A spare seen at several departures contributes once at each reading. Keeping every departure in the sample but counting only spares inherited from earlier bursts gave a p99 of 35. The trace lacks incident labels, so these gaps describe the timescale of clustering.
+
 StepFun documents 400 sampled GPU servers with faults recorded on 231. Across 344 complete days the replay has 565 episode starts at 524 timestamps. Under the one-hour cap, the elapsed-time p99 is 1. The request-weighted p99 of 9 depends on eight starts at day 145.9442. All eight receive the same batch-end reading, which takes up the eight highest ranks in the sample. Omitting that timestamp's readings gives 7 among 557 remaining starts. Omitting any other timestamp leaves 9. These checks retain all faults in the load history.
 
 Giving each distinct timestamp one vote, or counting starts one at a time after releases, gives a p99 of 6 with all the data. The timestamps have 8.64-second resolution. The GPU comparison shows only the direction of the one-hour gap. The counts describe demand on the modeled pool. The log records neither standby purchases nor individual handoffs.
@@ -34,10 +47,13 @@ Use Python 3.11 with NumPy 1.26.0. The two source traces are bundled and the scr
 python -m pip install -r requirements.txt
 python run.py
 python sampling.py
+python bursts.py
 python -m unittest -v
 ```
 
 `run.py` writes six tables for descriptive statistics, history-based sizing and phase-shift controls. `sampling.py` writes six tables covering the Borg clock comparisons, exceedance curve, daily omissions and random selection of removals, plus the StepFun clock comparisons and timestamp omissions. The random selections use NumPy's default PCG64 generator with seed 312027. Within each of the 199 repetitions, the same full-trace uniform draws select nested subsets at all four request probabilities and all four horizons. The tests reconstruct the three Borg percentiles, peak occupancy and uncovered node-hours from the original records. An independent loop over the raw StepFun events verifies the percentile for each timestamp omission.
+
+`bursts.py` writes the 5,134 holdout timestamps and their prior gaps in microseconds, plus each pre- and post-departure load. Its second output gives the number of burst starts, their pre-load p99, and the earlier-burst contribution when every removal gets a reading. A burst can last longer than the gap limit because adjacent departures are joined in sequence. Independent tests pair removals with returns by reading the raw file in reverse and verify both tables. A small fixture covers a burst spanning the holdout boundary and a release exactly coincident with a removal.
 
 To redraw the figure:
 

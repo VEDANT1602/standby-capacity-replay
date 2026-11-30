@@ -1,0 +1,8 @@
+max_adjacent_gap_us,holdout_burst_heads,holdout_starts_in_cross_boundary_burst,largest_burst_with_head_in_holdout,pre_p99_at_heads,pre_p99_at_all_starts,prior_bursts_p99_at_all_starts,tail_starts,tail_preload_sum,tail_same_burst_sum
+0,5134,0,1,119,119,119,52,7424,0
+1,5134,0,1,119,119,119,52,7424,0
+1000,5044,0,7,120,119,119,52,7424,0
+1000000,4889,0,22,122,119,119,52,7424,0
+10000000,4320,0,41,104,119,119,52,7424,19
+60000000,3085,0,150,20,119,35,52,7424,4409
+300000000,1509,0,181,13,119,12,52,7424,7200
