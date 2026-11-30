@@ -1,87 +1,108 @@
-# How much standby capacity disappears when machine removals overlap?
+# Event-time and wall-time percentiles for overlapping machine removals in Google's 2011 Borg trace
 
 **Vedant Thaker**  
-Working paper · 30 November 2026
+Preprint, not peer reviewed · 30 November 2026
 
 ## Abstract
 
-A warm spare can shorten a training interruption only if one is available when a machine leaves. How much reserve capacity does a fleet need when several machines leave close together? The evidence comes from a 29-day Google Borg trace with 8,957 recorded machine removals. In the replay, a machine that leaves draws one modeled reserve until it rejoins or an outside supplier replenishes the pool after a specified delay. With a 60-minute replenishment cap, 12 reserves cover the wall-time 99th percentile in the first 14 days. Over the next 15 days, demand exceeds 12 for 4.19% of elapsed time, leaving 277.95 node-hours uncovered. The held-out wall-time 99th percentile is 28. Independently shifting each machine’s intervals by whole days gives a median replay percentile of 17. Allowing shifts to any time of day brings it down to 12. Each machine spends exactly as long on reserve in both controls as it did in the original trace. The sampling rule matters too. In the recorded timeline, the 99th percentile is 120 when sampled immediately after removals and 28 when sampled by elapsed time. These figures describe reserve demand under the modeled replenishment rule. GPU failure rates and training downtime are outside the measurements.
+A reserve pool can cover demand for nearly every minute and still run short when machines leave. I replayed Google's May 2011 Borg trace, assigning one spare per removal until return or one hour. In the holdout, 28 units covered demand for 99% of elapsed time. At removal timestamps, the 99th percentile was 120. Most of the gap was already present just before departure. A public GPU-server fault trace showed the same ordering on a different scale. Sizing for immediate handoffs calls for measuring outstanding demand when machines leave as well as over elapsed time.
 
-## 1. Which shortage does a warm standby prevent?
+## 1. A spare at the moment of departure
 
-Two clocks matter when a worker leaves a training run. One measures how long the runtime needs to hand off the role. Lao and colleagues report roughly 20 seconds of downtime when TrainMover transfers a role to an elastic or standby machine in their 1,024-GPU experiments [1]. They also describe how production operators reserve capacity. Wan and colleagues examine fault management and recovery on a large GPU platform [2]. The other clock measures how long the replacement remains occupied. A handoff may finish in twenty seconds, yet the spare may still be busy an hour later if the original worker has only just returned. The runtime must first find a free machine.
+Consider a planner who promises to have enough standbys for 99% of a month. The planner might count the minutes when the pool can meet all outstanding demand. An operator handling a removal has a different record in hand, one row for each machine that left. Ten departures in a short burst contribute ten observations to that log. The burst may occupy only a few minutes on the planner's clock. Both can correctly report a 99th percentile and disagree about the size of the pool.
 
-Departures on different machines need not be independent. Yigitbasi and colleagues found peaks and daily patterns when they measured temporal correlations in distributed-system traces [3]. Sebastio, Trivedi and Alonso characterized machine lifecycles in the 2011 Google trace and modeled the expected number of available machines [4]. A machine’s total time on reserve, however, does not tell us who else drew on the pool at the same moment. This replay shifts the timeline for each machine while keeping its occupied time fixed, then measures how far the upper tail of fleet demand moves. It also tests what a historical percentile covers when shortage is counted in elapsed time, arrivals or missing capacity.
+Google's 29-day Borg trace [1] makes the comparison possible at the original machine-event timestamps. Sebastio, Trivedi and Alonso previously used the same release to characterize machine lifecycles and model the expected number available at a given instant [2]. The quantity of interest here is the upper tail of simultaneous *modeled requests for replacements*. Actual handoff time answers yet another question. For example, Lao et al. report about 20 seconds of downtime across the interruptions tested by TrainMover at the 1,024-GPU scale [3]. A machine that takes over a role can remain occupied long after that handoff finishes.
 
-## 2. From event records to a reserve ledger
+This paper contributes three measurements. First, it reconstructs the reserve load at every removal and between removals, including the state immediately before the arriving machine can add to the count. Second, it varies both the replenishment horizon and the share of removals that request substitutes. Third, it repeats the clock comparison on public server-fault records from an LLM pretraining cluster, where both fault onset and repair are recorded [4, 5].
 
-Google’s public ClusterData 2011 version 2.1 machine-events shard [5] contains 37,780 records for 12,583 distinct machine identifiers. The initial timestamp has 12,477 ADD records, one for each machine present at initialization. Later records comprise 8,966 ADD, 8,957 REMOVE and 7,380 UPDATE events. The REMOVE events span 5,141 distinct machines. A machine can leave the cell for maintenance or because it failed. The record identifies the departure but gives no cause and names no affected training job.
+## 2. Building the Borg event history
 
-Each REMOVE opens an interval during which the ledger charges the pool for one substitute. It stays open until the machine next appears in an ADD record or the replenishment cap H elapses after removal. The replay closes any interval still open at the end of observation. Once the external supplier replenishes the pool, one reserve becomes available even if the original machine is still absent. The replay sets H to 15, 60 or 240 minutes. A later ADD is visible for 8,860 removals. The other 97 have no observed return. The median interval to a known return is 16.64 minutes. It excludes the 97 unresolved cases and tells us nothing about supplier speed. The ledger applies the same rule to all workloads.
+The Google machine-events file describes one Borg cell in May 2011 using anonymized machine identifiers, platform labels, and normalized CPU and memory capacities [1]. Its 37,780 records cover 12,583 distinct identifiers. The first timestamp contains 12,477 ADD records. After initialization there are 8,966 ADD, 8,957 REMOVE and 7,380 UPDATE events. The 8,957 removals span 5,141 machines. A REMOVE marks departure from the cell. A planned maintenance operation and a hardware fault can both produce this entry [2].
 
-The documented start of the 29-day trace corresponds to a timestamp of 600 seconds. The first 14 days contain 3,823 removals and determine the fixed reserve budgets. The remaining 15 days contain 5,134 removals and test those budgets. A reservation that straddles the split still occupies a unit in the test period, although its arrival belongs to the earlier period. All intervals include their start and exclude their end. A unit released at the instant another reservation starts can serve both. The event sweep therefore applies all changes at a timestamp before recording the load.
+The baseline assigns one substitute per removal. Its reservation starts at REMOVE and ends at the earlier of the next ADD for the same machine and a replenishment deadline H after removal. If observation ends first, the interval is censored there. Replenishment represents a spare supplied from outside the pool while the original machine may still be absent. A later ADD is visible for 8,860 removals. Their median time to return was 16.64 minutes. The remaining 97 have no recorded return, and the source contains no supplier delivery times. The experiment therefore compares 15-, 60- and 240-minute deadlines and an alternative that waits for the recorded return throughout the observation window.
 
-At time t, N(t) is the number of open intervals and S is the available reserve capacity. The wall-time 99th percentile is the smallest S sufficient for at least 99% of elapsed time. To compute the arrival percentile, the replay samples N immediately after every removal, once all changes at that timestamp have taken effect. Time over capacity is the share of the observation window for which N(t) exceeds S. Uncovered node-hours measure the size of the deficit as well as its duration, integrating the positive part of N(t) minus S. A six-spare shortfall lasting 10 minutes contributes one uncovered node-hour. Together, these statistics describe offered demand on the pool. The calculation makes no decision about blocking a job, dropping a request or borrowing a spare from another tenant.
+The documented trace starts at timestamp 600 seconds [1]. The first 14 days, containing 3,823 removals, serve as the calibration window. The last 15 days, containing 5,134 removals, serve as the holdout. A reservation that starts before the split can still occupy a unit in the holdout. Its removal is counted only where it started.
 
-## 3. What survives when machines keep their own histories?
+Let N(t) be the number of open reservations. Intervals include their start and exclude their end. The wall-time p99 is the smallest integer capacity that covers N(t) for at least 99% of elapsed time. The event-time p99 gives equal weight to every recorded request. A *pre-event* observation reads the count before any changes at its timestamp. A *post-event* observation reads it after all starts and releases at that timestamp. A tied batch consequently supplies the same observation once per arriving request. Counting each distinct arrival timestamp just once is a separate diagnostic. An event above capacity means that the outstanding requests collectively exceed the modeled pool. The replay has no admission or queue policy that would identify which requests a real operator would deny. The event sweep sums exact durations in integer microseconds. It uses the smallest capacity reaching the required empirical fraction, without interpolation.
 
-For each window, clip each machine’s occupied intervals to the window boundaries and join the end of the window to its start. On this artificial circle, shift all intervals from one machine by a single offset drawn independently for that machine. The whole-day control draws uniformly from the available integer-day offsets, preserving each machine’s time-of-day pattern. The free-phase control draws a uniform integer offset in microseconds, so an interval may move to any time of day. Intervals that wrap around the circle are split at the window boundary. In either control, each machine retains its occupied time and the circular spacing of its clipped intervals. Busy periods on different machines can now fall on different dates.
+The distinction has a familiar counterpart in queueing theory. When arrivals follow a Poisson process and the observed state cannot anticipate future arrivals, arriving requests see the time-average distribution [6]. This trace analysis imposes no Poisson model. The pre-event measurement also makes it possible to distinguish arriving during a busy period from the mechanical increase caused by recording the arrival itself.
 
-For each replenishment cap, Table 1 compares the observed holdout with 199 replays of each shift control. Each replay yields one percentile for the full 360-hour holdout. The reported range uses the nearest observed order statistics for the 2.5th and 97.5th percentiles of the 199 replay values. It measures variation over these rotations. Estimating variation across data centers would require observations from other sites.
+## 3. The two readings of the same holdout
 
-| Cap, min | Mean busy | Observed wall p99 | Whole-day shift median (range) | Free-shift median (range) | Observed peak |
-|---|---|---|---|---|---|
-| 15 | 2.52 | 14 | 8 (8–9) | 7 (7–7) | 96 |
-| 60 | 6.17 | 28 | 17 (16–18) | 12 (12–13) | 167 |
-| 240 | 15.20 | 52 | 29 (28–32) | 25 (23–26) | 180 |
+At H = 60 minutes, mean demand was 6.17 units. Capacity 28 covered 99.001% of elapsed time, yet 8.92% of removal records saw more than 28 reservations after the event. To cover at least 99% of removal records required 120 units. Demand already stood at a p99 of 119 before the removal. All 5,134 holdout removals occur at distinct timestamps, which rules out giving repeated weight to simultaneous starts as an explanation for the Borg result.
 
-![Figure 1](figure.png)
+| Reservation ends at | Wall-time p99 | Before removal p99 | After removal p99 |
+|---|---:|---:|---:|
+| 15 minutes or return | 14 | 68 | 69 |
+| 60 minutes or return | 28 | 119 | 120 |
+| 240 minutes or return | 52 | 139 | 140 |
+| Recorded return or end of observation | 142 | 213 | 214 |
 
-Figure 1. The left panel compares the observed wall-time 99th percentile with the median percentile from each of the two machine-wise phase controls. The right panel shows uncovered node-hours on each held-out day for the 12-unit pool calibrated with a 60-minute replenishment cap.
+Table 1. All 5,134 removals in the Borg holdout request a reserve. The final row allows reservations from earlier in the trace to remain active until their machines return or observation ends.
 
-With the cap at 60 minutes, every replay has the same mean of 6.17 busy units because the shifts conserve occupied time. The percentile never exceeded 18 in the 199 whole-day shifts or 13 in the free shifts. Keeping the time of day preserved some of the concentration in demand. Keeping the original dates preserved more. The rotations also disrupt weekday patterns, longer trends and bursts shared across machines on the same date. Coordinated maintenance, shared load, a logging practice and a hardware incident could all leave aligned records. The comparison cannot identify which produced them.
+The gap changes substantially with the dates. During calibration, the same one-hour rule gave 12 by wall time, 18 immediately before removal and 19 immediately afterward. A pool sized to the calibration wall-time p99 spent 15.09 of 360 holdout hours over capacity (4.19%). It was over capacity at 1,135 of 5,134 post-removal observations (22.11%). The accumulated shortfall was 277.95 node-hours, of which 158.91 fell on holdout day 12. One uncovered node-hour means one missing spare for an hour or an equivalent combination of duration and deficit.
 
-## 4. What did the historical percentile buy?
+Dropping each holdout day in turn kept the one-hour post-event p99 above the corresponding wall-time p99 in all 15 comparisons. Removing day 11 gave the lowest post-event value, 73 against 26 by wall time. Removing day 12 gave the lowest wall-time value, 17 against 100 after removals. These deletions omit the measurements on that day while preserving the original history on either side. They show how much individual dates influence the result.
 
-With a 60-minute cap, the calibration period averages 5.22 busy units and has a wall-time 99th percentile of 12. The held-out mean rises to 6.17, an increase of about 18%, while the upper percentile more than doubles to 28. Demand exceeds the 12-unit pool for 15.09 of the 360 held-out hours. At 1,135 of the 5,134 removals, fleet demand exceeds 12 after all events at that timestamp have been counted. The same shortage therefore appears in 22.11% of arrival observations but occupies 4.19% of elapsed time. The trace supplies no count of training jobs that would stop.
+![Borg holdout exceedance curves by elapsed time and by removal, alongside sensitivity to the probability of requesting a spare](figure.png)
 
-Table 2 holds the observed demand fixed and varies the reserve budget. Its last row uses hindsight and provides a reference for the other rules. At a 60-minute cap, the calibration arrival rule and the wall-time 99.9th-percentile rule both allocate 19 units. The stationary Poisson comparison assumes independent Poisson-style occupancy and takes the count percentile at the observed calibration mean. It yields 11 reserves, the same allocation as the median rule from shifted calibration histories. That agreement is specific to this trace.
+Figure 1. Left, the share of elapsed time and removals above each capacity at the 60-minute cap. The dots mark the first capacities at which the respective shares fall to 1% or lower. Right, the median p99 when only a fraction of removals request a spare. Bands span the 2.5th to 97.5th percentiles across the random selections. At 100% the recorded timeline gives a single value.
 
-| Rule at 60-minute cap | Reserves | Held-out time over capacity | Uncovered node-hours |
-|---|---|---|---|
-| Calibration mean, Poisson p99 | 11 | 5.19% | 296.63 |
-| Calibration wall p99 | 12 | 4.19% | 277.95 |
-| Calibration arrival p99 | 19 | 1.45% | 209.42 |
-| Held-out wall p99, hindsight | 28 | 1.00% | 170.26 |
+## 4. Selecting which departures need substitutes
 
-Even with hindsight, 28 reserves leave 170.26 node-hours uncovered while covering just over 99% of wall time. With 12 reserves, day 12 alone contributes 158.91 of the 277.95 uncovered node-hours. Ten of the 15 test days spend more than 1% of their time over capacity. Counting the thousands of removals as independent deployments would hide how much of the shortfall accumulated on a few days.
+A machine removed for scheduled work may have no role to transfer. To test the assumption that every removal requests a substitute, the replay assigns one independent uniform random number to each of the 8,957 removals. Keeping draws below a chosen probability selects the departures that request a spare. Selection occurs before the train/test split, so it also applies to earlier requests that carry into the holdout. The event clock samples only the retained arrivals. Each of 199 draws supplies nested selections at 10%, 25%, 50% and 75%, reused across all four replenishment settings. These probabilities are scenarios. Borg supplies no labels from which to estimate the actual fraction.
 
-The rolling policy chooses each day’s capacity from the preceding seven full days. It uses only information available at the time. Over the holdout, it assigns an average of 25.33 reserves, spends 3.07% of the time over capacity and leaves 246.12 node-hours uncovered. On held-out day 12, the policy assigns 16 units. Its allocation rises to 63 on each of days 13–15. Much of the extra capacity arrives after the costly day. Because the rolling policy and the fixed 12-unit pool spend different reserve budgets, their totals cannot isolate the efficiency gained through adaptation.
+| Chance of requesting a substitute | Wall-time p99 | Post-request p99 |
+|---|---:|---:|
+| 10% | 4 (3–5) | 12 (8–20) |
+| 25% | 8 (7–9) | 30 (21–40) |
+| 50% | 15 (13–17) | 60 (50–74) |
+| 75% | 21 (20–23) | 90 (80–100) |
+| 100% | 28 | 120 |
 
-## 5. Can any free machine fill the role?
+Table 2. One-hour cap. Entries are medians across 199 selections. Parentheses give the central 95% of the selection results using nearest observed order statistics. They describe variability under independent selection on this trace.
 
-So far, any free machine has been able to take any role. The removal records distinguish three anonymized hardware platforms, with normalized CPU values of 0.25, 0.5 and 1 in this shard. The sensitivity test gives each platform its own reserve pool and requires an exact platform match. This coarse match ignores memory differences within each class. It models one restriction on replacements. The records do not tell us how many actual roles could migrate across platforms.
+A separate control leaves individual machines' occupied time intact and changes which machines are busy together. Each machine's intervals are clipped to the holdout window and shifted together around a circle of that duration. Independent uniform whole-day shifts preserve the time of day. Independent uniform microsecond shifts can move intervals to any time of day. Across 199 repetitions per control, mean demand remains 6.17. The median wall-time p99 falls from the observed 28 to 17 under whole-day shifts and to 12 under unrestricted shifts. Shared dates contribute to the tail, although the records cannot distinguish a maintenance schedule, a shared incident and a logging practice.
 
-Keep the total number of reserves at the wall-p99 budget and allocate them one at a time using the calibration segment. An extra slot saves one node-hour for every hour the class spends above its current capacity. The marginal saving cannot increase as the class receives more slots. Assigning each slot to the class with the largest saving therefore minimizes total historical uncovered node-time under the platform constraint. For a budget of 12, the three classes receive 1, 9 and 2 slots in ascending CPU order. The class-specific pools leave 336.98 node-hours uncovered on holdout, compared with 277.95 when roles can share all the reserves. One platform can have idle reserves while another runs short. At the 15-minute cap, the platform constraint raises shortage from 105.99 to 137.47 node-hours. At the 240-minute cap, it raises shortage from 373.61 to 414.07 node-hours.
+## 5. A second measurement on GPU-server faults
 
-## 6. Limits and reproducibility
+The public InfiniteHBD-Trace release from StepFun documents a sample of 400 GPU servers drawn from a pretraining cluster, with faults recorded on 231 servers [4, 5]. The file contains 584 fault starts and 584 ends across hardware, software and other fault classes. Each event has a server ID, a type and a timestamp in fractional days. The authors define time relative to the first event, although the published values run from day 3.8955 to day 348.9798. I used those coordinates directly. The event sweep groups changes at each timestamp on each server and combines overlapping faults into continuous periods with at least one active fault. A pair with no positive elapsed duration generates no occupied interval. These rules yield 568 episodes across the file. Restricting observation to the full days between the earliest and latest record, from day 4 inclusive to day 348 exclusive (344 days), leaves 565 episode starts and preserves any episodes already open at day 4.
 
-The trace covers one mixed-workload Borg cell in May 2011. It lets us examine dependence between recorded departures. It provides no measurements of accelerator failures, cluster topology, modern workload placement, role-specific warmup or training throughput. In the model, every removal requests a reserve, any available reserve can be acquired immediately, replenishment takes at most a fixed time and all standby resources stay healthy. Further failures, a saturated external supplier or rack-level compatibility requirements could increase demand. A production evaluation would need the reason for each removal, the affected roles, reserve acquisition and release timestamps, and the amount of work delayed. Evaluating an individual training job would also require mapping removals in the cell to that job.
+| Horizon and fault selection | Wall-time p99 | Before episode p99 | After episode p99 | After, one vote per timestamp |
+|---|---:|---:|---:|---:|
+| 60 minutes, all fault classes | 1 | 4 | 9 | 6 |
+| 60 minutes, GPU-class faults only | 1 | 1 | 3 | 2 |
+| Until repair, all fault classes | 31 | 32 | 33 | 33 |
+| Until repair, GPU-class faults only | 6 | 6 | 7 | 7 |
 
-The artifact includes the unmodified Google input and its checksum, the event sweep, all control runs, daily coverage and an independent reconstruction of the main 60-minute result. Run `python run.py` to regenerate the six result tables and `python -m unittest -v` to run the tests. A separate pure-Python sweep reads the raw trace and checks the principal count, peak and shortage. Other tests cover simultaneous endpoints, reservations carried across the split and invariance when all machines share a rotation. Even with identical occupied machine-time, the replays give very different estimates of how many reserves the upper tail of demand requires. To interpret a reliability claim, a reader needs the timing relationship among events, the replenishment horizon, the rule for matching a spare to a role and the denominator used to count shortages.
+Table 3. A unit now denotes a server with an active modeled reserve request. The GPU-only rows use the recorded fault class and reconstruct episodes after filtering. Every positive-duration episode requests one unit.
 
-## Author contributions and writing assistance
+The 565 all-class episode starts occur at 524 timestamps. At day 145.9442, eight starts take the one-hour load from 1 to 9. Only this timestamp reaches 9. It supplies all eight highest event observations, including the sixth-highest, which sets the p99 (rank 560 of 565). The timestamps are reported on a 0.0001-day grid, or 8.64 seconds. They do not resolve the physical order within a tie. Giving each timestamp one vote gives a p99 of 6. If releases are processed first and the starts are then counted one at a time, the p99 is also 6. For example, a six-slot pool with one slot already occupied could serve five of those eight starts immediately, although all eight records see the batch-end load of 9.
 
-Vedant Thaker designed the study and analyzed the results. He selected the research directions and supplied the brief and writing references. OpenAI Codex assisted with the methods, code, literature review and drafting. A local Qwen2.5 model suggested language edits throughout the manuscript.
+The GPU-class subset contains 156 in-window starts. Its p99 is the second-highest observation and falls from 3 to 2 under the same sequential convention. When the all-class reservations last until repair, long intervals receive more weight on the wall clock and the wall-time and batch-end percentiles narrow to 31 and 33. Both traces show a sampling difference, but its magnitude depends on the observed fault durations and the convention used for ties.
+
+## 6. Using the measurements
+
+For the Borg holdout, asking for coverage at an arriving request yields a different reserve count from asking for coverage over elapsed time. Which count matters depends on who experiences the shortage. An operator promising immediate handoff can examine the request-weighted distribution. A planner tracking time with a capacity deficit can use the duration-weighted curve and integrate the deficit to get node-hours.
+
+Both replays assume a spare can serve any role immediately and treat a replenishment deadline as exact. In Borg, reason for removal and demand for handoff are unknown. If maintenance is deliberately scheduled when few jobs need substitutes, independent thinning will misrepresent that relationship. In the GPU sample, a fault record identifies an unavailable server, but it contains no standby transactions or job-level delays. Measuring training downtime would require linking affected jobs to spare acquisition, role transfer and recovery. The traces here support a narrower claim about the clocks used to summarize overlapping requests.
+
+## Data, code and contributions
+
+The archive contains the two source traces, their checksums, all generated tables, figure code and tests. Run `python run.py` for the original calibration and phase controls, `python sampling.py` for the clock comparisons and sensitivity analyses, and `python -m unittest -v` for the checks. An independent Python event sweep over the compressed Borg source verifies the 28, 119 and 120 percentiles.
+
+Vedant Thaker designed the study, analyzed its results and supplied the project brief and writing references. OpenAI Codex implemented and ran the event sweeps, controls and sensitivity analyses, checked the source claims and drafted the manuscript. A locally run Qwen2.5 model suggested wording for an earlier version.
 
 ## References
 
-[1] C. Lao et al. TrainMover: An Interruption-Resilient Runtime for ML Training. 20th USENIX Symposium on Operating Systems Design and Implementation, 2026. https://www.usenix.org/conference/osdi26/presentation/lao
+[1] J. Wilkes and C. Reiss. Google ClusterData 2011, version 2.1. Borg cluster trace release and schema documentation. https://github.com/google/cluster-data/blob/master/ClusterData2011_2.md
 
-[2] B. Wan et al. Robust LLM Training Infrastructure at ByteDance. ACM Symposium on Operating Systems Principles, 2025. https://arxiv.org/abs/2509.16293
+[2] S. Sebastio, K. S. Trivedi and J. Alonso. Characterizing machines lifecycle in Google data centers. Performance Evaluation, 2018. doi 10.1016/j.peva.2018.08.001. https://lims.ac.uk/wp-content/uploads/10.1016%40j.peva_.2018.08.001.pdf
 
-[3] N. Yigitbasi, M. Gallet, D. Kondo, A. Iosup and D. Epema. Analysis and modeling of time-correlated failures in large-scale distributed systems. IEEE/ACM International Conference on Grid Computing, 2010. https://doi.org/10.1109/GRID.2010.5697961
+[3] C. Lao et al. TrainMover: An Interruption-Resilient Runtime for ML Training. USENIX Symposium on Operating Systems Design and Implementation, 2026. https://www.usenix.org/conference/osdi26/presentation/lao
 
-[4] S. Sebastio, K. S. Trivedi and J. Alonso. Characterizing machines lifecycle in Google data centers. Performance Evaluation, 2018. https://doi.org/10.1016/j.peva.2018.08.001
+[4] C. Shou et al. InfiniteHBD: Building Datacenter-Scale High-Bandwidth Domain for LLM with Optical Circuit Switching Transceivers. ACM SIGCOMM, 2025. https://arxiv.org/abs/2502.03885
 
-[5] Google, with trace documentation by John Wilkes and Charles Reiss. ClusterData 2011, version 2.1. Borg cluster traces and accompanying documentation. Data licensed under Creative Commons Attribution 4.0 International. https://github.com/google/cluster-data/blob/master/ClusterData2011_2.md
+[5] StepFun. InfiniteHBD-Trace. Public GPU-server fault start and repair records, schema and provenance. https://github.com/stepfun-ai/InfiniteHBD-Trace/tree/7aacdc8c3d2352c5b784bc0ea31756e1620daed1
+
+[6] R. W. Wolff. Poisson arrivals see time averages. Operations Research 30(2), 223–231, 1982. doi 10.1287/opre.30.2.223. https://www2.isye.gatech.edu/~spyros/courses/IE7201/Fall-13/PASTA-proof.pdf

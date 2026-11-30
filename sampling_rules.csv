@@ -1,0 +1,9 @@
+split,cap_minutes,starts,unique_stamps,largest_batch,wall_p99,pre_event_p99,post_event_p99,unique_post_p99
+calibration,15,3823,3823,1,7,15,16,16
+calibration,60,3823,3823,1,12,18,19,19
+calibration,240,3823,3823,1,28,29,30,30
+calibration,until_return,3823,3823,1,140,140,141,141
+holdout,15,5134,5134,1,14,68,69,69
+holdout,60,5134,5134,1,28,119,120,120
+holdout,240,5134,5134,1,52,139,140,140
+holdout,until_return,5134,5134,1,142,213,214,214

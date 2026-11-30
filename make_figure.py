@@ -1,45 +1,55 @@
-"""Draw occupancy tails and held-out reserve performance from the archived tables."""
+"""Draw the 2011 Borg holdout's sampling distributions and thinning sensitivity."""
 import csv
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import numpy as np
 
 
 ROOT = Path(__file__).resolve().parent
 
 
-def read(file):
-    with (ROOT / file).open(newline="", encoding="utf-8") as stream:
+def read(name):
+    with (ROOT / name).open(newline="", encoding="utf-8") as stream:
         return list(csv.DictReader(stream))
 
 
 def main():
-    observations = [r for r in read("results.csv") if r["split"] == "holdout"]
-    shifts = [r for r in read("phase_controls.csv") if r["split"] == "holdout"]
-    fig, axes = plt.subplots(1, 2, figsize=(8.7, 3.05), constrained_layout=True,
-                            gridspec_kw={"width_ratios": [1, 1.15]})
-    indices = range(3)
-    axes[0].plot(indices, [int(r["wall_p99"]) for r in observations], "o-", color="#1a635d", label="Observed")
-    for kind, title, marker, color in [("day_preserved", "Whole-day shifts", "s", "#bc6538"),
-                                        ("free_phase", "Free shifts", "^", "#53677c")]:
-        medians = []
-        for row in observations:
-            values = sorted(int(q["wall_p99"]) for q in shifts if q["cap_minutes"] == row["cap_minutes"] and q["control"] == kind)
-            medians.append(values[len(values)//2])
-        axes[0].plot(indices, medians, marker+"--", label=title, color=color)
-    axes[0].set(xticks=list(indices), xticklabels=["15", "60", "240"], xlabel="Replenishment cap (min)",
-                ylabel="99th percentile of busy units", title="A   Held-out occupancy", ylim=(0,57))
-    axes[0].legend(frameon=False, fontsize=8)
-    daily = [r for r in read("daily_coverage.csv") if r["cap_minutes"] == "60" and r["rule"] == "wall99"]
-    axes[1].bar([int(r["holdout_day"]) for r in daily], [float(r["shortage_node_hours"]) for r in daily],
-                color="#1a635d", width=.72)
-    axes[1].set(xticks=[1, 4, 8, 12, 15], xlabel="Held-out day", ylabel="Uncovered node-hours",
-                title="B   Shortage with 12 reserves", ylim=(0,175))
-    for ax in axes:
-        ax.spines[["right", "top"]].set_visible(False)
-        ax.grid(axis="y", color="#ced7d6", linewidth=.5)
-        ax.set_axisbelow(True)
-        ax.title.set_fontsize(11)
+    curve = read("sampling_curve.csv")
+    sensitivity = [r for r in read("request_sensitivity.csv") if r["cap_minutes"] == "60"]
+    exact = next(r for r in read("sampling_rules.csv")
+                 if r["split"] == "holdout" and r["cap_minutes"] == "60")
+    fig, (tail, fraction) = plt.subplots(1, 2, figsize=(8.2, 3.45), layout="constrained")
+    capacities = np.array([int(r["capacity"]) for r in curve])
+    clocks = [("wall_p99", "fraction_time_above", "Elapsed time", "#14665d", "o"),
+              ("post_event_p99", "fraction_events_above", "After each removal", "#a14929", "s")]
+    for field, tail_field, label, color, marker in clocks:
+        share = np.array([100 * float(r[tail_field]) for r in curve])
+        keep = share > 0
+        tail.step(capacities[keep], share[keep], where="post", color=color, label=label)
+        cut = int(exact[field])
+        tail.plot(cut, share[cut], marker, color=color, markersize=5)
+        probs = sorted({float(r["request_probability"]) for r in sensitivity})
+        bands = []
+        for prob in probs:
+            values = [int(r[field]) for r in sensitivity if float(r["request_probability"]) == prob]
+            bands.append(np.quantile(values, [.025, .5, .975], method="nearest"))
+        bands = np.vstack([bands, [cut, cut, cut]])
+        x = 100 * np.array(probs + [1.0])
+        fraction.fill_between(x, bands[:, 0], bands[:, 2], color=color, alpha=.15)
+        fraction.plot(x, bands[:, 1], marker=marker, color=color, markersize=4)
+    tail.axhline(1, color="#536471", linestyle=":", linewidth=1)
+    tail.set(yscale="log", xlabel="Reserve capacity (machines)", ylabel="Share above capacity (%)",
+             title="A   One record per removal or per unit time", xlim=(0,168), ylim=(.05,105))
+    tail.set_yticks([.1,1,10,100], labels=["0.1","1","10","100"])
+    tail.legend(frameon=False, fontsize=8)
+    fraction.set(xlabel="Probability a removal requests a spare (%)", ylabel="99th percentile (machines)",
+                 title="B   Selective reserve requests", xticks=[10,25,50,75,100], ylim=(0,132))
+    for axis in (tail, fraction):
+        axis.spines[["right","top"]].set_visible(False)
+        axis.grid(axis="y", color="#d6dbdd", linewidth=.55)
+        axis.set_axisbelow(True)
+        axis.title.set_fontsize(10)
     fig.savefig(ROOT / "figure.png", dpi=220, facecolor="white")
     plt.close(fig)
 

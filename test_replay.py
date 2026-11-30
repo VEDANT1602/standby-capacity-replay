@@ -1,12 +1,15 @@
 """Independent data walk and small exact controls for the standby replay."""
 import csv
 import gzip
+import json
 from collections import Counter, defaultdict
+from decimal import Decimal
 from pathlib import Path
 import unittest
 
 import numpy as np
 import run
+import sampling
 
 
 ROOT = Path(__file__).resolve().parent
@@ -25,11 +28,14 @@ def direct_hour_cap():
             if kind != "2":
                 history[unit].append((int(stamp), kind))
     delta = Counter()
+    arrivals = Counter()
     delta[run.SPLIT] = delta[run.END] = 0
     for series in history.values():
         for index, (stamp, kind) in enumerate(series):
             if kind != "1":
                 continue
+            if run.SPLIT <= stamp < run.END:
+                arrivals[stamp] += 1
             following = series[index + 1] if index + 1 < len(series) else (run.END, "0")
             assert following[1] == "0"
             a = max(stamp, run.SPLIT)
@@ -40,12 +46,15 @@ def direct_hour_cap():
     old = run.SPLIT
     active = 0
     times = Counter()
+    prior, following = Counter(), Counter()
     for t, step in sorted(delta.items()):
         times[active] += t - old
+        prior[active] += arrivals[t]
         active += step
+        following[active] += arrivals[t]
         old = t
     assert active == 0
-    return times
+    return times, prior, following
 
 
 class StandbyTests(unittest.TestCase):
@@ -75,7 +84,7 @@ class StandbyTests(unittest.TestCase):
         self.assertEqual(run.quantile(h, 999), 1)
 
     def test_independent_raw_data_reconstruction(self):
-        times = direct_hour_cap()
+        times, prior, following = direct_hour_cap()
         self.assertEqual(sum(times.values()), 15 * run.DAY)
         load = next(k for k in sorted(times) if sum(v for n, v in times.items() if n <= k) >= .99 * 15 * run.DAY)
         self.assertEqual(load, 28)
@@ -84,6 +93,85 @@ class StandbyTests(unittest.TestCase):
         actual = next(r for r in archived("capacity_rules.csv") if r["cap_minutes"] == "60" and r["rule"] == "wall99")
         self.assertAlmostEqual(hours, 277.94617325, places=7)
         self.assertAlmostEqual(hours, float(actual["shortage_node_hours"]), places=6)
+        for counts, expected in [(prior, 119), (following, 120)]:
+            self.assertEqual(sum(counts.values()), 5134)
+            percentile = next(k for k in sorted(counts)
+                              if sum(v for i, v in counts.items() if i <= k) * 100 >= 99 * 5134)
+            self.assertEqual(percentile, expected)
+
+    def test_pre_post_ties_and_distinct_timestamp_weighting(self):
+        # A carried-in machine is released at the same instant two new ones arrive.
+        starts = np.array([1, 5, 5, 7])
+        ends = np.array([5, 9, 9, 8])
+        wall, pre, post, unique, batch = sampling.distributions(starts, ends, 5, 10, None)
+        self.assertEqual(wall.tolist(), [1, 0, 3, 1])
+        self.assertEqual(pre.tolist(), [0, 2, 1])
+        self.assertEqual(post.tolist(), [0, 0, 2, 1])
+        self.assertEqual(unique.tolist(), [0, 0, 1, 1])
+        self.assertEqual(batch.tolist(), [2, 1])
+
+    def test_gpu_overlapping_faults_and_zero_duration(self):
+        def event(t, kind):
+            return {"node_id": "server", "event_type": "fault_" + kind, "event_time": t}
+        events = [event(1, "start"), event(2, "start"), event(3, "end"), event(4, "end"),
+                  event(5, "start"), event(5, "end")]
+        self.assertEqual(sampling.unavailable_episodes(events).tolist(), [[run.DAY, 4 * run.DAY]])
+        all_one_hour = next(r for r in sampling.gpu_comparison()
+                            if r["classes"] == "all_fault_classes" and r["cap_minutes"] == 60)
+        self.assertEqual(tuple(all_one_hour[k] for k in
+                               ("starts", "wall_p99", "pre_event_p99", "post_event_p99", "unique_post_p99")),
+                         (565, 1, 4, 9, 6))
+
+    def test_gpu_hourly_tail_comes_from_one_logged_batch(self):
+        # Reconstruct the onsets and occupied slots directly from the released JSON.
+        # Durations use units of 1/10000 day, the finest timestamp in the file.
+        records = json.loads((ROOT / "stepfun" / "fault_trace.json").read_text(encoding="utf-8"),
+                             parse_float=Decimal)
+        by_node = defaultdict(Counter)
+        for event in records:
+            ticks = event["event_time"] * 10000
+            self.assertEqual(ticks, int(ticks))
+            dt = 1 if event["event_type"] == "fault_start" else -1
+            by_node[event["node_id"]][int(ticks)] += dt
+        intervals = []
+        for events in by_node.values():
+            active = 0
+            for time, delta in sorted(events.items()):
+                after = active + delta
+                if active == 0 and after > 0:
+                    first = time
+                if active > 0 and after == 0:
+                    # Multiplication by 24 makes the exact one-hour cap 10000 units.
+                    intervals.append((24*first, min(24*time, 24*first + 10000)))
+                active = after
+            self.assertEqual(active, 0)
+        starts = Counter(t for t, _ in intervals if 4*240000 <= t < 348*240000)
+        end_of_batch, serialized, by_stamp = [], [], {}
+        for t, batch in starts.items():
+            occupied = sum(a < t < b for a, b in intervals)
+            by_stamp[t] = occupied + batch
+            end_of_batch.extend([occupied + batch]*batch)
+            serialized.extend(range(occupied+1, occupied+batch+1))
+        at_peak = [t for t, load in by_stamp.items() if load == 9]
+        self.assertEqual(at_peak, [1459442*24])
+        self.assertEqual(starts[at_peak[0]], 8)
+        self.assertEqual((len(starts), len(end_of_batch), max(end_of_batch)), (524, 565, 9))
+        rank = (99*len(end_of_batch) + 99)//100
+        self.assertEqual((rank, sorted(end_of_batch)[rank-1], sorted(serialized)[rank-1]), (560, 9, 6))
+        saved = {(r["classes"], r["cap_minutes"]): int(r["serialized_post_p99"])
+                 for r in archived("gpu_sampling.csv")}
+        self.assertEqual((saved["all_fault_classes", "60"], saved["GPU_class_only", "60"]), (6, 2))
+
+    def test_thinned_masks_are_shared_across_caps_and_nested(self):
+        by_replicate = defaultdict(lambda: defaultdict(set))
+        rows = archived("request_sensitivity.csv")
+        self.assertEqual(len(rows), len(sampling.CAPS) * len(sampling.REQUEST_FRACTIONS) * run.REPLICATES)
+        for row in rows:
+            by_replicate[row["replicate"]][float(row["request_probability"])].add(int(row["starts"]))
+        for fractions in by_replicate.values():
+            self.assertTrue(all(len(v) == 1 for v in fractions.values()))
+            counts = [next(iter(fractions[p])) for p in sampling.REQUEST_FRACTIONS]
+            self.assertEqual(counts, sorted(counts))
 
     def test_paired_control_counts_and_archived_values(self):
         records = archived("phase_controls.csv")

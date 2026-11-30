@@ -1,64 +1,67 @@
-# Standby capacity under clustered machine removals
+# Event-time and wall-time percentiles in the 2011 Google Borg trace
 
-**Vedant Thaker · working paper · 30 November 2026**
+**Vedant Thaker · Preprint, not peer reviewed · 30 November 2026**
 
-If each machine draws on a standby pool for exactly the same length of time, can a different alignment of those intervals change the number of spares a planner needs? This project contrasts a recorded chronology with two machine-wise circular phase controls. It also evaluates historical sizing rules on a later time interval.
+A replacement pool can cover 99% of elapsed time while more than 1% of departures arrive during shortages. In the last 15 days of Google's 2011 Borg trace, the 99th percentile was 28 occupied reserves over elapsed time, 119 immediately before a removal, and 120 immediately after it. These numbers assume that each removal draws one substitute until the machine returns or one hour elapses.
 
-[Read the paper (PDF)](manuscript.pdf) · [Download for Tsinghua University](https://github.com/VEDANT1602/standby-capacity-replay/releases/download/working-paper-v1.1/Tsinghua_University_ChonLam_Lao_Standby_Capacity_Vedant_Thaker.pdf) · [Manuscript text](manuscript.md) · [View the figure](figure.png) · [Inspect the recorded-versus-shifted results](phase_controls.csv)
+[Read the manuscript](manuscript.pdf) · [Markdown edition](manuscript.md) · [Figure](figure.png) · [Exact Borg results](sampling_rules.csv) · [GPU-server cross-check](gpu_sampling.csv)
 
-## Main findings
+![Borg holdout exceedance by sampling clock and sensitivity to request selection](figure.png)
 
-The simulation replays all 8,957 REMOVE events in a public 29-day Google Borg cell trace. For each removal, reserve time ends at readmission or a modeled external replenishment cap, whichever occurs first. The first 14 days calibrate capacity and the last 15 evaluate it.
+## What changes the result
 
-| 60-minute replenishment assumption | Result |
-|---|---|
-| Historical wall-time p99 | 12 reserves |
-| 12 reserves on holdout | 4.19% of time over capacity and 277.95 uncovered node-hours |
-| Held-out wall-time p99 | 28 reserves |
-| Same machine intervals, independently shifted by whole days | Median p99 of 17 over 199 rotations |
-| Same machine intervals, free phase | Median p99 of 12 over 199 rotations |
-| Held-out p99 immediately after removal | 120 reserves |
-| Same 12 reserves restricted to three platform classes | 336.98 uncovered node-hours |
+| Trace and assumed request duration | Elapsed-time p99 | Pre-request p99 | Post-request p99 |
+|---|---:|---:|---:|
+| Borg removal, up to 15 minutes | 14 | 68 | 69 |
+| Borg removal, up to 60 minutes | 28 | 119 | 120 |
+| Borg removal, up to 240 minutes | 52 | 139 | 140 |
+| Borg removal, until return or observation end | 142 | 213 | 214 |
+| StepFun server fault episode, any class, up to 60 minutes | 1 | 4 | 9 (one eight-start batch) |
+| StepFun server fault episode, any class, until repair | 31 | 32 | 33 |
+| StepFun server fault episode, GPU class only, up to 60 minutes | 1 | 1 | 3 |
 
-![Held-out occupancy tails and shortage by day](figure.png)
+The Borg holdout contains 5,134 removals at distinct timestamps. At the one-hour cap, 28 reserves cover 99.001% of elapsed time but 8.92% of removals still see demand above 28. Across 199 independent selections where each removal has a 25% chance of requesting a substitute, median wall-time and post-request p99 fall to 8 and 30. The gap survives each single-day deletion, although its magnitude changes. [Exceedance curve](sampling_curve.csv) · [All thinning draws](request_sensitivity.csv) · [Leave-one-day-out results](leave_day_out.csv)
 
-The study measures reserve demand under declared assumptions. The source identifies a machine leaving the cell and does not attribute that departure to a GPU failure or a training interruption. A node-hour here is a capacity-time deficit, and does not measure lost training work.
+StepFun documents 400 sampled GPU servers with faults recorded on 231. Over 344 complete days there are 565 positive-duration all-class episode starts at 524 timestamps. At one hour the p99 of 9 depends on a single eight-start batch at day 145.9442. Each server in the batch receives its final load, so the sixth-highest observation (rank 560 of 565) belongs to this timestamp. The released times have 8.64-second precision. Giving each timestamp one vote, or counting the starts one at a time after releases, gives a p99 of 6. The exceedance fraction measures offered demand at arrival. It cannot tell which handoffs a real pool would deny. Each server can occupy at most one reserve at a time across overlapping faults. The released timestamps describe faults and repairs. Neither input contains actual standby acquisition or release transactions.
 
-## Reproduce locally
+## Reproduce
 
-Python 3.11.9 and NumPy 1.26.0 were used for the main analysis. The data are bundled. No runtime credentials, GPU or network connection are needed once dependencies are installed. Run the commands from this directory.
+Use Python 3.11 with NumPy 1.26.0. The two source traces are bundled and the scripts verify their SHA-256 hashes before analysis. From this directory:
 
 ```shell
 python -m pip install -r requirements.txt
 python run.py
+python sampling.py
 python -m unittest -v
 ```
 
-The replay overwrites the six saved CSV tables. It performs 199 day-preserving and 199 free-phase randomizations in each combination of interval cap and trace split. Fixed random-number seeds are in [run.py](run.py). The tests include a separate reconstruction directly from the compressed data. To redraw the figure with Matplotlib, run the following commands.
+`run.py` writes six tables for descriptive statistics, history-based sizing and phase-shift controls. `sampling.py` writes five tables for exact clock comparisons, the exceedance curve, single-day deletions, Bernoulli selection of removals and the GPU-server replication. The thinning uses NumPy's default PCG64 generator with seed 312027. Within each of the 199 replicates, the same full-trace uniform variates select nested subsets at all four request probabilities and all four horizons. An independent Python reconstruction of the raw Borg records verifies all three headline clock percentiles, peak occupancy and uncovered node-hours.
+
+To redraw the figure:
 
 ```shell
 python -m pip install -r requirements-plot.txt
 python make_figure.py
 ```
 
-## What to inspect
+## Additional analyses
 
-| File | Contents |
+| File | Measurement |
 |---|---|
-| [results.csv](results.csv) | Counts, mean busy units, wall-time and arrival percentiles, peak by cap and split |
-| [phase_controls.csv](phase_controls.csv) | All 2,388 phase-shift replicates and their wall-time tail measures |
-| [capacity_rules.csv](capacity_rules.csv) | Fixed calibration budgets and a labeled hindsight reference on the test interval |
-| [daily_coverage.csv](daily_coverage.csv) | Daily exceedance and uncovered node-hours for each static budget |
-| [rolling_coverage.csv](rolling_coverage.csv) | Next-day capacities calculated with seven days of history |
-| [platform_pools.csv](platform_pools.csv) | Held-out shortage under fungible and platform-dedicated slots at equal total budget |
-| [test_replay.py](test_replay.py) | Independent raw-data sweep, paired controls, accounting and boundary tests |
+| [results.csv](results.csv) | Mean, wall-time and post-arrival percentiles, and peak by horizon and split |
+| [phase_controls.csv](phase_controls.csv) | All 2,388 independent machine-wise rotations, by cap, split and shift rule |
+| [capacity_rules.csv](capacity_rules.csv) | Retrospective and calibration-based fixed budgets |
+| [daily_coverage.csv](daily_coverage.csv) | Daily time over capacity and uncovered node-hours |
+| [rolling_coverage.csv](rolling_coverage.csv) | Daily capacity based on seven preceding complete days |
+| [platform_pools.csv](platform_pools.csv) | Shared and platform-dedicated reserve pools at equal total capacity |
 
-## Data and attribution
+## Source data
 
-[machine_events.csv.gz](machine_events.csv.gz) is the unmodified Google ClusterData 2011 version 2.1 machine-events shard, originally named `part-00000-of-00001.csv.gz`. Google releases the data and documentation under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Google is the source of the event observations. John Wilkes and Charles Reiss are credited in the trace documentation. The capacity model, phase controls, plot and derived CSV tables are new analyses. The script validates the SHA-256 checksum `fc44b8d2b33a96a261382488789855be7a0ce338888c99930ff45cb592249664`. [Trace documentation](https://github.com/google/cluster-data/blob/master/ClusterData2011_2.md) · [Original shard](https://storage.googleapis.com/clusterdata-2011-2/machine_events/part-00000-of-00001.csv.gz)
+- **Google.** [Bundled machine-events shard](machine_events.csv.gz), released as `part-00000-of-00001.csv.gz`. SHA-256 `fc44b8d2b33a96a261382488789855be7a0ce338888c99930ff45cb592249664`. Trace documentation by John Wilkes and Charles Reiss. The shard is unmodified. [ClusterData 2011 v2.1 documentation](https://github.com/google/cluster-data/blob/master/ClusterData2011_2.md) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- **StepFun.** [Bundled fault records](stepfun/fault_trace.json) from the authors of InfiniteHBD, upstream commit `7aacdc8c3d2352c5b784bc0ea31756e1620daed1`. SHA-256 `5871b881b341c9526223c025eda3a9bd2f0f875cf8d53441688ccd953e11b80d`. The original JSON is unmodified. Only complete days inside the published event span are used. [Pinned source and schema](https://github.com/stepfun-ai/InfiniteHBD-Trace/tree/7aacdc8c3d2352c5b784bc0ea31756e1620daed1) · [Bundled Apache-2.0 license](stepfun/LICENSE) · [Dataset paper](https://arxiv.org/abs/2502.03885)
 
-## Research context
+## Submission target
 
-ChonLam Lao's TrainMover work studies fast role replacement for distributed training. The ledger studies whether a compatible replacement is available when called. The faculty page describes Lao's Fall 2027 appointment at Tsinghua University's Institute for Interdisciplinary Information Sciences and recruiting interests in ML systems. This independent project has no university or company affiliation. [TrainMover](https://www.usenix.org/conference/osdi26/presentation/lao) · [Research and recruiting](https://laochanlam.com/)
+ACM SIGMETRICS 2027, Measurement & Applied Modeling. The winter round lists abstract registration on January 4, 2027 and paper submission on January 11, 2027, both at 23:59 Anywhere on Earth. The public working paper carries its author's name. The track uses double-anonymous review. [Official call and submission rules](https://www.sigmetrics.org/sigmetrics2027/pages/cfp.html)
 
-The target is the ACM SIGMETRICS 2027 **Measurement & Applied Modeling** track, which includes original analyses of existing data. The stored paper is the named working-paper edition. A submission would use the venue's anonymous review format. An additional accelerator-fleet trace with request, replenishment and compatibility records would provide the most relevant test of external validity. [Official call and submission rules](https://www.sigmetrics.org/sigmetrics2027/pages/cfp.html)
+[Download the latest preprint](https://github.com/VEDANT1602/standby-capacity-replay/releases/latest)
